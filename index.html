@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>N‑Queens Visualizer</title>
+  <style>
+    :root{
+      --bg:#0f1724;
+      --panel:#0b1220;
+      --accent:#7c3aed;
+      --cell1:#e6eef8;
+      --cell2:#9fb4d6;
+      --trying:#ffeb99;
+      --placed:#ff7b7b;
+      --back:#9aa7b8;
+      --text:#e6eef8;
+    }
+    *{box-sizing:border-box}
+    body{margin:0; font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:linear-gradient(180deg,#071424 0%, #091726 100%); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:28px}
+
+    .app{width:100%; max-width:1100px; display:grid; grid-template-columns:360px 1fr; gap:24px}
+    .panel{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.02)); padding:18px; border-radius:12px; box-shadow:0 6px 24px rgba(2,6,23,0.6)}
+
+    .controls h2{margin:0 0 12px 0; font-size:18px}
+    .row{display:flex; gap:8px; margin:8px 0}
+    label{font-size:13px; opacity:0.9}
+    input[type=number]{width:100%; padding:8px; border-radius:8px; border:1px solid rgba(255,255,255,0.06); background:transparent; color:var(--text)}
+    button{background:var(--accent); color:white; border:0; padding:10px 12px; border-radius:8px; cursor:pointer}
+    button.secondary{background:transparent; border:1px solid rgba(255,255,255,0.06)}
+    .small{padding:8px 10px}
+
+    .board-wrap{display:flex; flex-direction:column; gap:12px}
+    .board-container{background:var(--panel); padding:12px; border-radius:12px; display:flex; align-items:center; justify-content:center}
+
+    .board{display:grid; background:transparent; border-radius:6px; overflow:hidden}
+    .cell{width:48px; height:48px; display:flex; align-items:center; justify-content:center; font-size:22px; user-select:none}
+    .cell.light{background:var(--cell1); color:#203247}
+    .cell.dark{background:var(--cell2); color:#072033}
+
+    .cell.trying{background:var(--trying) !important}
+    .cell.placed{background:var(--placed) !important; color:#2b0b0b}
+    .cell.backtracked{background:var(--back) !important}
+
+    .status{font-size:14px; color:var(--text); opacity:0.95}
+    .meta{display:flex; gap:8px; margin-top:6px; align-items:center}
+
+    .footer-note{font-size:12px; opacity:0.8}
+
+    /* responsive */
+    @media (max-width:900px){
+      .app{grid-template-columns:1fr;}
+      .board{transform:scale(0.85)}
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel controls">
+      <h2>N‑Queens Visualizer</h2>
+
+      <div class="row">
+        <label style="flex:1">
+          Board size (N)
+          <input id="nInput" type="number" min="4" max="20" value="8">
+        </label>
+      </div>
+
+      <div class="row">
+        <label style="flex:1">
+          Speed (ms)
+          <input id="speedInput" type="range" min="10" max="1000" value="180" style="width:100%">
+        </label>
+      </div>
+
+      <div class="row">
+        <label style="display:flex; align-items:center; gap:8px">
+          <input id="allSolutions" type="checkbox"> Show all solutions
+        </label>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <button id="startBtn">Start</button>
+        <button id="pauseBtn" class="secondary small">Pause</button>
+        <button id="stepBtn" class="secondary small">Step</button>
+        <button id="resetBtn" class="secondary small">Reset</button>
+      </div>
+
+      <div style="margin-top:12px" class="status">
+        <div>Solution count: <strong id="solCount">0</strong></div>
+        <div>Current row: <strong id="curRow">-</strong></div>
+        <div class="meta">
+          <div>State: <strong id="state">idle</strong></div>
+        </div>
+      </div>
+
+      <p class="footer-note">Tip: set speed higher for slower step-through. Use "Step" to advance exactly one algorithm action.</p>
+    </div>
+
+    <div class="panel board-wrap">
+      <div class="board-container">
+        <div id="board" class="board" aria-label="chess board"></div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center">
+        <div>Legend: <span style="padding:4px 8px; border-radius:6px; background:var(--placed); color:#200"> placed </span> <span style="padding:4px 8px; border-radius:6px; background:var(--trying); color:#000; margin-left:8px"> trying </span> <span style="padding:4px 8px; border-radius:6px; background:var(--back); color:#001; margin-left:8px"> backtracked </span></div>
+        <div class="status">Made with ❤️ — single-file HTML + JS</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// N-Queens visualizer (single file)
+// Features:
+// - Draw responsive NxN board
+// - Backtracking solver in JS (async) with animation controls
+// - Pause / Resume / Step / Show all solutions
+
+const boardEl = document.getElementById('board');
+const nInput = document.getElementById('nInput');
+const speedInput = document.getElementById('speedInput');
+const startBtn = document.getElementById('startBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const stepBtn = document.getElementById('stepBtn');
+const resetBtn = document.getElementById('resetBtn');
+const solCountEl = document.getElementById('solCount');
+const curRowEl = document.getElementById('curRow');
+const stateEl = document.getElementById('state');
+const allSolutionsCheckbox = document.getElementById('allSolutions');
+
+let N = parseInt(nInput.value,10) || 8;
+let grid = [];
+let cells = []; // DOM cells for quick updates
+let aborted = false;
+let paused = false;
+let stepping = false;
+let stepResolve = null;
+let solutionCount = 0;
+let showAll = false;
+
+function createBoard(n){
+  N = n;
+  boardEl.innerHTML = '';
+  boardEl.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+  boardEl.style.width = Math.min(48*n, 700) + 'px';
+  boardEl.style.height = Math.min(48*n, 700) + 'px';
+
+  grid = Array.from({length:n}, ()=>Array(n).fill(0));
+  cells = [];
+
+  for(let r=0;r<n;r++){
+    for(let c=0;c<n;c++){
+      const div = document.createElement('div');
+      div.className = 'cell ' + (((r+c)&1)?'dark':'light');
+      div.dataset.r = r; div.dataset.c = c;
+      div.style.width = (48) + 'px';
+      div.style.height = (48) + 'px';
+      boardEl.appendChild(div);
+      cells.push(div);
+    }
+  }
+}
+
+function updateCell(r,c, state){
+  const idx = r*N + c;
+  const el = cells[idx];
+  el.classList.remove('trying','placed','backtracked');
+  if(state===2) { el.classList.add('trying'); el.textContent = '•'; }
+  else if(state===1) { el.classList.add('placed'); el.textContent = '♛'; }
+  else if(state===-1) { el.classList.add('backtracked'); el.textContent = ''; }
+  else { el.textContent = ''; }
+}
+
+function renderAll(){
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    if(grid[r][c]===1) updateCell(r,c,1);
+    else updateCell(r,c,0);
+  }
+}
+
+// control helpers
+function setState(s){ stateEl.textContent = s; }
+
+function sleep(ms){
+  return new Promise(resolve => {
+    let waited=0; const step=10;
+    function tick(){
+      if(aborted) return resolve();
+      if(paused){
+        // poll until unpaused or stepped
+        if(stepping){
+          // in stepping mode we need to resolve by step button
+          // wait until stepResolve called
+          return; // leave hanging; step() will resolve
+        }
+        setTimeout(tick, 50);
+        return;
+      }
+      waited += step;
+      if(stepping) {
+        // if stepping enabled, don't auto-advance; wait until step pressed
+        // store resolve to be called by step button
+        stepResolve = resolve;
+        return;
+      }
+      if(waited >= ms) return resolve();
+      setTimeout(tick, step);
+    }
+    tick();
+  });
+}
+
+// More robust stepping: simpler approach below
+async function waitFor(ms){
+  // if stepping mode is on, return only when step button pressed
+  if(stepping){
+    setState('waiting for step');
+    await new Promise(resolve => stepResolve = resolve);
+    stepResolve = null;
+    return;
+  }
+  // if paused, wait until unpaused
+  while(paused && !aborted){ setState('paused'); await new Promise(r=>setTimeout(r,80)); }
+  setState('running');
+  await new Promise(r=>setTimeout(r, ms));
+}
+
+// N-Queens solver (async)
+async function solveNQueens(){
+  aborted = false;
+  paused = false;
+  stepping = false; // start default
+  solutionCount = 0;
+  solCountEl.textContent = '0';
+
+  const n = N;
+  const cols = Array(n).fill(false);
+  const d1 = Array(2*n).fill(false); // r+c
+  const d2 = Array(2*n).fill(false); // r-c + n
+
+  setState('running');
+
+  async function place(r){
+    curRowEl.textContent = r;
+    if(aborted) return false;
+    if(r === n){
+      // found solution
+      solutionCount++;
+      solCountEl.textContent = solutionCount;
+      // briefly show solution
+      await waitFor(parseInt(speedInput.value,10) * 8);
+      if(!showAll) return true; // stop at first solution
+      return false; // continue searching for more
+    }
+
+    for(let c=0;c<n;c++){
+      if(aborted) return false;
+
+      // mark trying
+      grid[r][c] = 2; updateCell(r,c,2);
+      await waitFor(parseInt(speedInput.value,10));
+      if(aborted) return false;
+
+      if(!cols[c] && !d1[r+c] && !d2[r-c + n]){
+        // place queen
+        grid[r][c] = 1; updateCell(r,c,1);
+        cols[c] = true; d1[r+c]=true; d2[r-c+n]=true;
+        await waitFor(parseInt(speedInput.value,10)*1.2);
+
+        const stop = await place(r+1);
+        if(stop) return true;
+
+        // remove queen (backtrack)
+        cols[c] = false; d1[r+c]=false; d2[r-c+n]=false;
+        grid[r][c] = -1; updateCell(r,c,-1);
+        await waitFor(parseInt(speedInput.value,10)*0.7);
+        grid[r][c] = 0; updateCell(r,c,0);
+        await waitFor(40);
+      } else {
+        // failed try; mark as backtracked briefly
+        grid[r][c] = -1; updateCell(r,c,-1);
+        await waitFor(parseInt(speedInput.value,10)*0.5);
+        grid[r][c] = 0; updateCell(r,c,0);
+      }
+
+      if(aborted) return false;
+    }
+    return false;
+  }
+
+  await place(0);
+  if(!aborted) setState('finished');
+}
+
+// bindings
+nInput.addEventListener('change', ()=>{
+  const val = Math.max(4, Math.min(20, parseInt(nInput.value,10)||8));
+  nInput.value = val; createBoard(val);
+});
+
+speedInput.addEventListener('input', ()=>{
+  // nothing else required; solver reads speed input each wait
+});
+
+startBtn.addEventListener('click', async ()=>{
+  if(stateEl.textContent==='running' && !aborted) return;
+  // start or restart
+  createBoard(parseInt(nInput.value,10));
+  grid = Array.from({length:N}, ()=>Array(N).fill(0));
+  solCountEl.textContent = '0';
+  solutionCount = 0;
+  showAll = allSolutionsCheckbox.checked;
+  aborted = false; paused=false; stepping=false; stepResolve=null;
+  setState('starting');
+  await solveNQueens();
+});
+
+pauseBtn.addEventListener('click', ()=>{
+  // toggle pause
+  if(stateEl.textContent==='paused'){
+    paused = false; setState('running');
+    // if a stepResolve exists (from sleep), resolve it to continue
+    if(stepResolve){ stepResolve(); stepResolve=null; }
+  } else {
+    paused = true; setState('paused');
+  }
+});
+
+stepBtn.addEventListener('click', ()=>{
+  // single-step mode: cause next wait to proceed once
+  if(!stepping){ stepping = true; paused = false; setState('waiting for step'); }
+  if(stepResolve){ stepResolve(); stepResolve = null; }
+});
+
+resetBtn.addEventListener('click', ()=>{
+  aborted = true;
+  paused = false; stepping=false;
+  if(stepResolve){ stepResolve(); stepResolve=null; }
+  setTimeout(()=>{
+    createBoard(parseInt(nInput.value,10));
+    grid = Array.from({length:N}, ()=>Array(N).fill(0));
+    solCountEl.textContent = '0';
+    setState('idle');
+  }, 80);
+});
+
+// init
+createBoard(N);
+setState('idle');
+</script>
+</body>
+</html>
